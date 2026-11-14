@@ -15,6 +15,43 @@ the `kani::Arbitrary` trait, generates a proof harness for each, and runs them. 
 internal to Kani: it makes no changes to your source code. Where a function has a function contract or loop
 contracts, Kani verifies those instead.
 
+## Example
+
+Note what is missing from this file: there is no `#[kani::proof]` anywhere.
+
+```rust
+/// Safe for every input.
+pub fn double_or_zero(x: u8) -> u8 {
+    if x > 127 { 0 } else { x * 2 }
+}
+
+/// Panics on `u8::MAX`.
+pub fn increment(x: u8) -> u8 {
+    x + 1
+}
+```
+
+```
+$ cargo kani autoharness -Z autoharness
+
+Autoharness Summary:
++---------------------+-------------------+---------------------------+---------------------+
+| Crate               | Selected Function | Kind of Automatic Harness | Verification Result |
++===========================================================================================+
+| autoharness_example | double_or_zero    | #[kani::proof]            | Success             |
+|---------------------+-------------------+---------------------------+---------------------|
+| autoharness_example | increment         | #[kani::proof]            | Failure             |
++---------------------+-------------------+---------------------------+---------------------+
+Complete - 1 successfully verified functions, 1 failures, 2 total.
+```
+
+Both arguments are `u8`, which implements `kani::Arbitrary`, so Kani generated a harness for each
+function and ran it. `increment` overflows at `u8::MAX` and is reported as a failure — a real bug
+found with no harness written by hand. The generated harnesses are internal to Kani; your source is
+untouched.
+
+Source: [`examples/autoharness/`](https://github.com/model-checking/kani-verifier-blog/tree/main/examples/autoharness).
+
 ## Motivation
 
 Many proof harnesses follow a predictable format: to verify a function `foo`, create arbitrary values for

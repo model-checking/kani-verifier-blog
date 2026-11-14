@@ -22,6 +22,44 @@ cargo kani playback -Z concrete-playback -- ${unit_test_func_name}
 The result behaves like `cargo test`, so the counterexample can be debugged with `rust-gdb`, `lldb`,
 print statements, or the [Kani VS Code extension](https://github.com/model-checking/kani-vscode-extension).
 
+## Example
+
+A harness that fails, because halving an odd `u8` and doubling it back loses the low bit:
+
+```rust
+pub fn round_trip(x: u8) -> u8 {
+    x / 2 * 2
+}
+
+#[kani::proof]
+fn check_round_trip() {
+    let x: u8 = kani::any();
+    assert_eq!(round_trip(x), x, "halving then doubling should be lossless");
+}
+```
+
+```
+$ cargo kani -Z concrete-playback --concrete-playback=print
+
+Concrete playback unit test for `check_round_trip`:
+
+#[test]
+fn kani_concrete_playback_check_round_trip_3573641873093150973() {
+    let concrete_vals: Vec<Vec<u8>> = vec![
+        // 255
+        vec![255],
+    ];
+    kani::concrete_playback_run(concrete_vals, check_round_trip);
+}
+```
+
+That generated test is the whole point. Instead of a symbolic trace, you get `255` — a concrete odd
+value — in a `#[test]` you can run under `cargo kani playback`, step through in a debugger, and keep
+as a regression test after the fix. Any odd value would do; the solver happened to pick this one, so
+the exact number may differ between runs.
+
+Source: [`examples/concrete-playback/`](https://github.com/model-checking/kani-verifier-blog/tree/main/examples/concrete-playback).
+
 ## Motivation
 
 A model checker tells you *that* a property can fail, and gives a trace through the symbolic

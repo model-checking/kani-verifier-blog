@@ -21,6 +21,52 @@ exhaustively. The project covers three related specification mechanisms:
 - **Decreases clauses**: `#[kani::loop_decreases]` supplies a termination measure, turning a partial
   correctness proof into a total one.
 
+## Example
+
+All three mechanisms in one function. `sum_to` carries a function contract, and its loop carries an
+invariant and a termination measure:
+
+```rust
+#[kani::requires(n <= 10_000)]
+#[kani::ensures(|result| *result == n * (n + 1) / 2)]
+pub fn sum_to(n: u32) -> u32 {
+    let mut total = 0;
+    let mut remaining = n;
+
+    #[kani::loop_invariant(remaining <= n
+        && total == n * (n + 1) / 2 - remaining * (remaining + 1) / 2)]
+    #[kani::loop_decreases(remaining)]
+    while remaining > 0 {
+        total += remaining;
+        remaining -= 1;
+    }
+
+    total
+}
+
+#[kani::proof_for_contract(sum_to)]
+fn check_sum_to() {
+    let n: u32 = kani::any();
+    sum_to(n);
+}
+```
+
+```
+$ cargo kani -Z function-contracts -Z loop-contracts
+
+SUMMARY:
+ ** 0 of 289 failed (9 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+```
+
+The `n` here is fully symbolic up to 10,000. Without the loop invariant Kani would have to unwind the
+loop that many times; with it, the loop is replaced by a single inductive argument and the harness
+needs no unwinding bound at all. The `loop_decreases(remaining)` is what rules out the loop running
+forever, so the postcondition is a total rather than partial guarantee.
+
+Source: [`examples/contracts/`](https://github.com/model-checking/kani-verifier-blog/tree/main/examples/contracts).
+
 ## Motivation
 
 Kani is a bounded model checker. By default it unwinds loops and recursive calls a finite number of
@@ -74,9 +120,11 @@ Function contracts, loop contracts, and decreases clauses are all experimental a
 [Contracts milestone](https://github.com/model-checking/kani/milestone/31); refer to it for current
 status rather than this page.
 
-Known limitations worth calling out: multi-dimensional (lexicographic) decreases clauses are
-accepted syntactically but not yet processed correctly by the backend, so use a single integer
-measure for now.
+Two limitations of decreases clauses are worth calling out, since both shape how the example above
+had to be written. A measure must currently be a plain variable: arithmetic expressions such as
+`n + 1 - i` are accepted but generate a check that fails, which is why the example counts a variable
+down rather than up. And multi-dimensional (lexicographic) measures are accepted syntactically but
+not yet processed correctly by the backend, so use a single integer measure for now.
 
 ## Resources
 

@@ -18,6 +18,42 @@ tools. From there [Aeneas](https://github.com/AeneasVerif/aeneas) can produce a 
 In other words, this project lets Kani act as a front end for a proof assistant rather than only for
 a model checker.
 
+## Example
+
+A function with no CBMC-specific machinery, aimed at translation rather than at a bounded proof:
+
+```rust
+pub fn max_of(a: u32, b: u32) -> u32 {
+    if a > b { a } else { b }
+}
+
+#[kani::proof]
+fn check_max_of() {
+    let a: u32 = kani::any();
+    let b: u32 = kani::any();
+    let m = max_of(a, b);
+    assert!(m >= a && m >= b);
+}
+```
+
+```
+$ cargo kani -Z lean --print-llbc
+```
+
+With `-Z lean`, Kani stops after code generation rather than handing a goto program to CBMC, and
+emits LLBC instead. The same harness that would otherwise be model-checked becomes the entry point
+for a Lean model produced by Aeneas.
+
+**This example cannot be run with a released Kani.** The LLBC backend is a compile-time Cargo feature
+of `kani-compiler` (`llbc`), and it is not in the default feature set, so the published binaries do
+not contain it — passing `-Z lean` to Kani 0.68.0 fails with
+`invalid value 'llbc' for '--backend <BACKEND>'`. Trying it requires building Kani from source with
+`--features llbc` and the `charon` submodule checked out, as upstream's own
+`scripts/kani-llbc-regression.sh` does. This is the one project on this site whose example is not
+covered by our CI for that reason.
+
+Source: [`examples/llbc-backend/`](https://github.com/model-checking/kani-verifier-blog/tree/main/examples/llbc-backend).
+
 ## Motivation
 
 Bounded model checking is automatic, which is its great virtue: you write a harness and get an

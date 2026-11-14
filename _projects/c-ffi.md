@@ -15,6 +15,60 @@ making verification meaningful across that boundary. The `-Z c-ffi` flag lets Ka
 code, so an `extern "C"` call can be translated and reasoned about rather than treated as an opaque
 hole.
 
+## Example
+
+A C function that writes through a pointer argument, called from a Rust harness:
+
+```c
+/* clamp.c */
+int clamp_in_place(int *value, int lo, int hi) {
+    if (*value < lo) { *value = lo; return 1; }
+    if (*value > hi) { *value = hi; return 1; }
+    return 0;
+}
+```
+
+```rust
+unsafe extern "C" {
+    fn clamp_in_place(value: *mut i32, lo: i32, hi: i32) -> i32;
+}
+
+#[kani::proof]
+fn check_clamp_in_place() {
+    let lo: i32 = kani::any_where(|v: &i32| *v > -1000 && *v < 1000);
+    let hi: i32 = kani::any_where(|v: &i32| *v > lo && *v < 1000);
+    let mut value: i32 = kani::any_where(|v: &i32| *v > -1000 && *v < 1000);
+
+    let original = value;
+    let changed = unsafe { clamp_in_place(&mut value, lo, hi) };
+
+    assert!(value >= lo && value <= hi, "result is inside the range");
+    assert_eq!(changed != 0, original != value, "report matches the edit");
+}
+```
+
+```
+$ cargo kani -Z c-ffi --c-lib clamp.c
+
+Check 55: clamp_in_place.pointer_dereference.11
+	 - Status: SUCCESS
+	 - Description: "dereference failure: pointer outside object bounds"
+	 - Location: clamp.c:4 in function clamp_in_place
+
+SUMMARY:
+ ** 0 of 56 failed
+
+VERIFICATION:- SUCCESSFUL
+```
+
+Note the location on that check: `clamp.c:4`. Kani is not treating the call as an opaque hole and
+guessing at its effects — it reasoned about the C body itself, including checking the C code's own
+pointer dereferences. That is what makes the assertions about `value` after the call meaningful. An
+opaque stub could not establish them, since the function communicates its result by writing through
+a pointer.
+
+Source: [`examples/c-ffi/`](https://github.com/model-checking/kani-verifier-blog/tree/main/examples/c-ffi).
+
 ## Motivation
 
 When a verifier meets a function it cannot see, it has three options, and none of them is good. It

@@ -13,6 +13,52 @@ Proof coverage reports which parts of your code a proof harness actually reached
 `cargo kani --coverage -Z source-coverage` verifies the harness and then reports coverage per source
 region, and the `kani-cov` tool aggregates those results across harnesses into a report.
 
+## Example
+
+This harness passes. It also never exercises half of the function:
+
+```rust
+pub fn classify(x: u32) -> &'static str {
+    if x < 1024 {
+        "small"
+    } else {
+        "large"
+    }
+}
+
+#[kani::proof]
+fn check_classify() {
+    let x: u32 = kani::any();
+    // Too tight: nothing here ever exercises the `else` branch.
+    kani::assume(x < 1024);
+    assert!(!classify(x).is_empty());
+}
+```
+
+```
+$ cargo kani --coverage -Z source-coverage
+
+SUMMARY:
+ ** 0 of 1 failed
+
+VERIFICATION:- SUCCESSFUL
+
+Source-based code coverage results:
+
+src/lib.rs (classify)
+ * 5:1 - 6:16 COVERED
+ * 7:9 - 7:16 COVERED
+ * 9:9 - 9:16 UNCOVERED
+ * 11:1 - 11:2 COVERED
+```
+
+Verification reports `SUCCESSFUL` and the assertion genuinely holds — for every `x` the harness
+allowed. Line 9, the `"large"` branch, is marked `UNCOVERED`, which is the only signal that the
+`assume` excluded it. Nothing about the verification result would have told you; delete the `assume`
+and the proof is strictly stronger while the summary line looks identical.
+
+Source: [`examples/proof-coverage/`](https://github.com/model-checking/kani-verifier-blog/tree/main/examples/proof-coverage).
+
 ## Motivation
 
 A green check mark from a verifier is a strong claim, but it is a claim about the harness, not about

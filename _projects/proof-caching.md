@@ -14,6 +14,55 @@ could not have invalidated. Unlike most projects on this site it is not a user-f
 its own flag — there is nothing to enable. It is the ongoing work of ensuring that when you change
 one function and re-run Kani, you pay for that change and not for the whole crate.
 
+## Example
+
+There is no flag to show here, so the example is a sequence of runs over one ordinary harness:
+
+```rust
+pub fn checked_mid(a: u32, b: u32) -> u32 {
+    a + (b - a) / 2
+}
+
+#[kani::proof]
+fn check_checked_mid() {
+    let a: u32 = kani::any();
+    let b: u32 = kani::any_where(|v: &u32| *v >= a);
+    let m = checked_mid(a, b);
+    assert!(m >= a && m <= b, "midpoint lies within the range");
+}
+```
+
+```
+$ cargo clean && cargo kani
+   Compiling proof-caching-example v0.1.0
+    Finished `dev` profile in 0.25s
+Checking harness check_checked_mid...
+VERIFICATION:- SUCCESSFUL
+
+$ cargo kani                      # no edits
+    Finished `dev` profile in 0.01s
+Checking harness check_checked_mid...
+VERIFICATION:- SUCCESSFUL
+
+$ cargo kani                      # after editing only a comment
+   Compiling proof-caching-example v0.1.0
+    Finished `dev` profile in 0.08s
+Checking harness check_checked_mid...
+VERIFICATION:- SUCCESSFUL
+```
+
+The second run has no `Compiling` line: the build was reused and only verification ran. That is
+caching working, and it is the difference you feel on every turn of a proof-debugging loop.
+
+The third run is the interesting one. Changing a comment cannot change the generated code, yet the
+crate is rebuilt anyway, because invalidation is currently keyed at a coarser granularity than the
+code that actually matters. Deciding exactly when a rebuild is *required* — including when Kani's own
+options or version change — is most of the remaining work in this project. Note that elapsed times
+are machine-specific and this crate is tiny; the presence or absence of the `Compiling` line is the
+part that generalizes.
+
+Source: [`examples/proof-caching/`](https://github.com/model-checking/kani-verifier-blog/tree/main/examples/proof-caching).
+
 ## Motivation
 
 Verification is an iterative loop. You write a harness, run Kani, look at a failure, adjust an
