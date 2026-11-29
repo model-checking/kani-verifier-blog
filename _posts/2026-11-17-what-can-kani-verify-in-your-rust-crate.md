@@ -18,7 +18,7 @@ A unit test could catch this, but only if someone thought to include a string th
 
 We tried this approach on the Rust standard library, which contains roughly 41,000 functions. We wanted to see how far AutoHarness could get without writing a separate proof harness for each function.
 
-Kani generated 26,726 proof harnesses, and 15,535 of those verified successfully. For those harnesses, Kani's checks found no panics, overflows, or supported forms of undefined behavior over the inputs the harness could generate. A harness for a generic function covers one concrete instantiation, such as `ptr::read::<i32>`.
+Kani generated 26,726 proof harnesses and reported success for 15,535 of them. Of those successes, 5,389 had no checks to run (Kani printed `0 of 0`), so those harnesses passed without checking a property. A harness for a generic function covers one concrete instantiation, such as `ptr::read::<i32>`.
 
 The remaining results took more work to understand. More than 4,500 failures came from `unsafe` functions, and many involved requirements written in documentation rather than as machine-checkable preconditions, such as a pointer needing to be non-null. Another 14,489 functions were skipped, with a reason recorded for each one.
 
@@ -44,7 +44,7 @@ Many harnesses follow this pattern. AutoHarness generates them automatically for
 cargo kani autoharness -Z autoharness
 ```
 
-If a function has a [function contract](https://model-checking.github.io/kani/reference/experimental/contracts.html), AutoHarness verifies the contract instead. At the end, Kani reports the result for each selected function and lists skipped functions with their reasons. AutoHarness is still experimental, so it requires `-Z autoharness`. The [AutoHarness chapter of the Kani Book](https://model-checking.github.io/kani/reference/experimental/autoharness.html) covers the available options.
+If a function has a [function contract](https://model-checking.github.io/kani/reference/experimental/contracts.html), AutoHarness verifies the contract instead. At the end, Kani summarizes the verification results and lists skipped functions with their reasons. AutoHarness is still experimental, so it requires `-Z autoharness`. The [AutoHarness chapter of the Kani Book](https://model-checking.github.io/kani/reference/experimental/autoharness.html) covers the available options.
 
 This gives us an initial picture of what Kani can check automatically and where we still need to write harnesses or improve the tooling.
 
@@ -58,18 +58,18 @@ The project's scripts run AutoHarness on the whole library using `kani autoharne
 
 A parser reads the verification log and records one of four verdicts for each generated harness:
 
-- **verified**: every check succeeded;
-- **failed**: at least one check failed;
-- **timed out**: the solver did not finish within the time limit;
-- **error**: Kani or CBMC stopped before reaching a verdict, for example because it ran out of memory.
+- **Verified** means Kani reported success.
+- **Failed** means a check failed or the harness reached code Kani could not model.
+- **Timed out** means the solver exceeded the time limit.
+- **Error** means Kani or CBMC stopped before reaching a verdict, for example because it ran out of memory.
 
 The numbers below come from the run of 2026-11-16, with Kani built from `main` at commit [`0aac16ef6`](https://github.com/model-checking/kani/commit/0aac16ef6) and the library of verify-rust-std as of [#638](https://github.com/model-checking/verify-rust-std/pull/638), which is synced to `nightly-2026-10-23`, on `x86_64-unknown-linux-gnu`.
 
 ### What the numbers say
 
-Of about 41,000 functions, AutoHarness generated harnesses for 26,726 and skipped 14,489. Every generated harness produced a verdict:
+The run generated 26,726 harnesses and skipped 14,489 functions. Every generated harness had a recorded outcome.
 
-| Verdict   | Harnesses | Share |
+| Outcome   | Harnesses | Share |
 |-----------|----------:|------:|
 | Verified  | 15,535    | 58.1% |
 | Failed    | 10,114    | 37.8% |
@@ -191,7 +191,7 @@ The success applies to strings up to 4 bytes long, as the `(bounded)` marker ind
 
 ### Failure: a question, not a verdict
 
-When Kani reports a failed check, the first question is whether the failing input is one the function is supposed to handle. The examples below show three different situations.
+The first three cases below turn on what input the function received and whether it should handle it. In the fourth, the failure tells us about an operation Kani cannot verify.
 
 **1. A real bug.** `first_char` is one. Here is another, a `Display` implementation that divides by a field that can be zero:
 
@@ -335,6 +335,8 @@ Vacuous harness: no generated input reaches `my_crate::Percent::complement`
 
 `Percent::new` still verifies because it has no check that can fail. The vacuity check on `Percent::complement` is what reveals the problem.
 
+**4. Kani does not support this code yet.** Kani also reports a failure when a harness reaches an operation it cannot model. This accounted for 5,078 of the 10,114 failed harnesses in the standard library run, mostly in `core::arch`.
+
 ### Timeout or error: no answer yet
 
 A timeout means Kani did not finish within the available time. It does not mean the function is wrong. AutoHarness uses a default limit of 60 seconds per harness, and a timed-out harness can appear as a `Failure` in the summary. Check the log before treating that result as a bug. Kani also prints a reminder about the timeout and loop-unwinding limits when a harness fails.
@@ -368,14 +370,22 @@ These functions were not verified, but the skip reasons show where AutoHarness s
 
 To see how this works on a smaller project, we'll use a color-parsing crate with four functions. The examples include a successful proof, a string-handling bug, an overflow that needs a precondition, and a formatting implementation.
 
-The output below comes from a November 2026 development build of Kani from `main`, which reports version 0.68.0. The published 0.68.0 release available through `cargo install` dates from September 2026 and does not include some features used here, such as the vacuity check and `--string-bound`. Your results may differ with that release. To reproduce the examples exactly, [build Kani from source](https://model-checking.github.io/kani/build-from-source.html).
+Build Kani from source to get the AutoHarness features used in this example.
 
-Install Kani and create the crate:
-
+```sh
+git clone https://github.com/model-checking/kani.git
+cd kani
+git submodule update --init
 ```
-cargo install --locked kani-verifier
-cargo kani setup
+
+Install the [build dependencies for your platform](https://model-checking.github.io/kani/build-from-source.html#dependencies), then build Kani and create the example crate in the same shell.
+
+```sh
+cargo build-dev
+export PATH="$PWD/scripts:$PATH"
+cd ..
 cargo new --lib tinycolor
+cd tinycolor
 ```
 
 Replace `src/lib.rs` with the following:
