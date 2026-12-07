@@ -55,7 +55,7 @@ This gives us an initial picture of what Kani can check automatically and where 
 
 ## Case study: the Rust standard library
 
-The [Verify Rust Std Lib](https://github.com/model-checking/verify-rust-std) project is a community effort to verify the Rust standard library. The standard library is a difficult target for automatic harness generation. It is large, makes extensive use of generics, and contains a significant amount of `unsafe` code.
+The [Verify Rust Std Lib](https://github.com/model-checking/verify-rust-std) project is a community effort to verify the Rust standard library. The standard library is a difficult target for automatic harness generation. It is large, makes extensive use of generics, and contains a significant amount of `unsafe` code. Its size creates thousands of verification tasks. For generic functions, AutoHarness must find concrete types that satisfy the trait bounds, and it skips functions when it cannot find suitable types. Many `unsafe` functions also have safety preconditions that AutoHarness cannot infer from documentation.
 
 ### How the results were collected
 
@@ -72,7 +72,7 @@ The numbers below come from the run of 2026-11-16, with Kani built from `main` a
 
 ### What the numbers say
 
-The run generated 26,726 harnesses and skipped 14,489 functions. Every generated harness had a recorded outcome.
+AutoHarness identified 41,215 candidate functions for verification. It generated 26,726 harnesses and skipped 14,489 functions. Every generated harness had a recorded outcome.
 
 | Outcome   | Harnesses | Share |
 |-----------|----------:|------:|
@@ -201,7 +201,7 @@ The success applies to strings up to 4 bytes long, as the `(bounded)` marker ind
 
 ### Failure: a question, not a verdict
 
-The first three cases below turn on what input the function received and whether it should handle it. In the fourth, the failure tells us about an operation Kani cannot verify.
+A failure may point to a bug, a missing precondition, an input the program would never create, or an unsupported operation. The four cases below illustrate these possibilities.
 
 **1. A real bug.** Let's take a look at this `Display` implementation that divides by a field that can be zero:
 
@@ -313,7 +313,7 @@ With `cargo kani autoharness -Z autoharness --constructor-args`:
 | my_crate | Month::new        | #[kani::proof]            | Success             |
 ```
 
-`--constructor-args` also assumes conditions that a type asserts about its fields in at least two of its methods. Because both mechanisms may rule out values that are in fact valid, they are opt-in, and the results they affect are normally marked `(ctor)`. One exception is a type with its own `Arbitrary` implementation: its generated values are still filtered by mined invariants under `--constructor-args`, but the harness currently has no `(ctor)` marker and no note is printed. This is tracked in [#4995](https://github.com/model-checking/kani/issues/4995), so the absence of the marker does not guarantee that no such filtering occurred.
+`--constructor-args` also assumes conditions that a type asserts about its fields in at least two of its methods. Because both mechanisms may rule out values that are in fact valid, they are opt-in, and the results they affect are normally marked `(ctor)`. One exception is a type with its own `Arbitrary` implementation: its generated values are still filtered by mined invariants under `--constructor-args`, but the harness currently has no `(ctor)` marker and no note is printed. The absence of the marker therefore does not guarantee that no such filtering occurred.
 
 **What if a filter rejects every input?** A filter that rejects everything can make a function unreachable during verification. That would not be a useful proof. AutoHarness checks for this case. Here, a typo in the constructor rejects every value:
 
