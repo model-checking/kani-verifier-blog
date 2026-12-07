@@ -14,11 +14,11 @@ pub fn first_char(s: &str) -> &str {
 
 `first_char("hello")` returns `"h"`, and `first_char("")` returns `""`. Both look fine. But `first_char("é")` panics: `é` takes two bytes in UTF-8, and `&s[..1]` cuts it in half.
 
-A unit test could catch this, but only if someone thought to include a string that starts with a multibyte character. Kani can check string inputs up to a chosen size and find the same problem. With `cargo kani autoharness -Z autoharness`, it attempts to generate proof harnesses for functions in your crate. For functions that take strings, such as `first_char`, the `--bounded-arguments` flag lets it generate strings up to a size limit.
+A unit test could catch this, but only if someone thought to include a string that starts with a multibyte character. Kani can check string inputs up to a chosen size and find the same problem. With `cargo kani autoharness -Z autoharness`, it attempts to generate proof harnesses[^proof-harness] for functions in your crate. For functions that take strings, such as `first_char`, the `--bounded-arguments` flag lets it generate strings up to a size limit.
 
 We tried this approach on the Rust standard library and its dependencies, which together contain (at this point in time) roughly 41,000 functions. We wanted to see how far AutoHarness could get without manually writing a separate proof harness for each function.
 
-Kani generated 26,726 proof harnesses and reported success for 15,535 of them. Of those successes, 5,389 had no checks to run (Kani printed `0 of 0`), so those harnesses passed without checking a property. This does not rule out undefined behavior that needs opt-in checks, such as invalid values or reads of uninitialized memory. A harness for a generic function covers one concrete instantiation, such as `ptr::read::<i32>`.
+Kani generated 26,726 proof harnesses and reported success for 15,535 of them. Of those successes, 5,389 had no checks to run. This can happen when the code reached by a harness contains no assertions or operations that require the enabled checks. Kani's [empty-harness test](https://github.com/model-checking/kani/blob/main/tests/expected/empty/main.rs) is a simple example. With no checks to fail, Kani reports success. These cases appear as `0 of 0 failed` in each harness's [verification summary](https://model-checking.github.io/kani/verification-results.html#verification-summary).
 
 The remaining results took more work to understand. More than 4,500 failures came from `unsafe` functions, and many involved requirements written in documentation rather than as machine-checkable preconditions, such as a pointer needing to be non-null. Another 14,489 functions were skipped, with a reason recorded for each one.
 
@@ -26,11 +26,16 @@ We'll look at what these different results mean, then walk through a small crate
 
 ## Proofs without writing proofs
 
-[Kani](https://model-checking.github.io/kani/) is a model checker for Rust. To understand how it works, think of how a unit test runs a function on inputs you choose. In contrast, Kani analyzes a function using all possible inputs (based on the input types) and reports whether its checks hold or whether it found an input that breaks one. Those checks include panics, arithmetic overflow, out-of-bounds accesses, and many kinds of undefined behavior in `unsafe` code.
+[Kani](https://model-checking.github.io/kani/) is a model checker for Rust. To understand how it works, think of how a unit test runs a function on inputs you choose. In contrast, Kani analyzes a function using all possible inputs (based on the input types) and reports whether its checks hold or whether it found an input that breaks one. Those checks include panics, arithmetic overflow, out-of-bounds accesses, and many kinds of undefined behavior in `unsafe` code.[^supported-checks]
 
-To verify a function, Kani normally needs a *proof harness*, a small function that creates arbitrary inputs and calls the code under verification:
+To verify a function, Kani normally needs a *proof harness*, a small function annotated with `#[kani::proof]` that creates arbitrary inputs and calls the code under verification:
 
 ```rust
+// Estimate the space needed for four-byte items.
+pub fn estimate_size(count: u32) -> u32 {
+    count * 4
+}
+
 #[kani::proof]
 fn check_estimate_size() {
     let x: u32 = kani::any(); // stands for every possible u32
@@ -38,7 +43,7 @@ fn check_estimate_size() {
 }
 ```
 
-Many harnesses follow this pattern. AutoHarness generates them automatically for functions whose arguments it knows how to construct, then runs verification without changing the source code:
+Many harnesses follow this pattern. AutoHarness generates them automatically for functions whose arguments it knows how to construct, then runs verification without changing the source code. Harness generation is deterministic and does not use an LLM.
 
 ```
 cargo kani autoharness -Z autoharness
@@ -529,3 +534,7 @@ These runs found a missing precondition and a Unicode bug without a handwritten 
 To try AutoHarness on your own crate, start with `cargo kani autoharness -Z autoharness`. Read the skip table first to see which functions were not attempted. Then examine failed checks to distinguish bugs from missing preconditions or inputs that should not occur. Finally, look for `(bounded)` and `(ctor)` markers so you know what each successful result covers.
 
 The [AutoHarness chapter of the Kani Book](https://model-checking.github.io/kani/reference/experimental/autoharness.html) documents the options. The [Verify Rust Std Lib](https://github.com/model-checking/verify-rust-std) project also welcomes contributions that turn automated results into verified contracts. If AutoHarness skips a function you think it should support, or reports a failure you cannot explain, [open an issue](https://github.com/model-checking/kani/issues).
+
+[^proof-harness]: See the [Kani Book documentation on `#[kani::proof]`](https://model-checking.github.io/kani/reference/attributes.html#kaniproof) for an explanation of proof harnesses.
+
+[^supported-checks]: See [Failures that Kani can spot](https://model-checking.github.io/kani/tutorial-kinds-of-failure.html) for supported checks and examples, and [Undefined Behaviour](https://model-checking.github.io/kani/undefined-behaviour.html) for limitations. Run `cargo kani --help` for the complete list of check options.
