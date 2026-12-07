@@ -26,7 +26,7 @@ We'll look at what these different results mean, then walk through a small crate
 
 ## Proofs without writing proofs
 
-[Kani](https://model-checking.github.io/kani/) is a model checker for Rust. A unit test runs a function on inputs you choose. Kani analyzes the inputs represented by a proof harness and reports whether its checks hold or whether it found an input that breaks one. Those checks include panics, arithmetic overflow, out-of-bounds accesses, and many kinds of undefined behavior in `unsafe` code.
+[Kani](https://model-checking.github.io/kani/) is a model checker for Rust. To understand how it works, think of how a unit test runs a function on inputs you choose. In contrast, Kani analyzes a function using all possible inputs (based on the input types) and reports whether its checks hold or whether it found an input that breaks one. Those checks include panics, arithmetic overflow, out-of-bounds accesses, and many kinds of undefined behavior in `unsafe` code.
 
 To verify a function, Kani normally needs a *proof harness*, a small function that creates arbitrary inputs and calls the code under verification:
 
@@ -50,7 +50,7 @@ This gives us an initial picture of what Kani can check automatically and where 
 
 ## Case study: the Rust standard library
 
-The [Verify Rust Std Lib](https://github.com/model-checking/verify-rust-std) project is a community effort to verify the Rust standard library through contributed proofs, verification challenges, and CI. The standard library is a difficult target for automatic harness generation. It is large, makes extensive use of generics, and contains a significant amount of `unsafe` code.
+The [Verify Rust Std Lib](https://github.com/model-checking/verify-rust-std) project is a community effort to verify the Rust standard library. The standard library is a difficult target for automatic harness generation. It is large, makes extensive use of generics, and contains a significant amount of `unsafe` code.
 
 ### How the results were collected
 
@@ -60,8 +60,8 @@ A parser reads the verification log and records one of four verdicts for each ge
 
 - **Verified** means Kani reported success.
 - **Failed** means a check failed or the harness reached code Kani could not model.
-- **Timed out** means the solver exceeded the time limit.
-- **Error** means Kani or CBMC stopped before reaching a verdict, for example because it ran out of memory.
+- **Timed out** means Kani exceeded the time limit.
+- **Error** means Kani stopped before reaching a verdict, for example because it ran out of memory.
 
 The numbers below come from the run of 2026-11-16, with Kani built from `main` at commit [`0aac16ef6`](https://github.com/model-checking/kani/commit/0aac16ef6) and the library of verify-rust-std as of [#638](https://github.com/model-checking/verify-rust-std/pull/638), which is synced to `nightly-2026-10-23`, on `x86_64-unknown-linux-gnu`.
 
@@ -113,11 +113,10 @@ There are still functions that AutoHarness cannot handle automatically, includin
 An AutoHarness run answers two different questions for each function:
 
 1. Can AutoHarness prepare this function for verification?
-2. If verification runs, can Kani establish the properties being checked?
+2. If the function is ready for verification, can Kani prove the standard supported properties for this function?
 
 A skipped function never reaches verification. A generated harness does, but that does not mean it passes. It may verify, fail, time out, or end in an error. Keeping those stages separate makes the results much easier to interpret.
 
-For the examples below, we used Kani built from `main` at commit [`cfa7932`](https://github.com/model-checking/kani/commit/cfa793237). We have shortened the output to the relevant lines.
 
 ### Success: what is proved, and for which inputs
 
@@ -199,7 +198,7 @@ The success applies to strings up to 4 bytes long, as the `(bounded)` marker ind
 
 The first three cases below turn on what input the function received and whether it should handle it. In the fourth, the failure tells us about an operation Kani cannot verify.
 
-**1. A real bug.** `first_char` is one. Here is another, a `Display` implementation that divides by a field that can be zero:
+**1. A real bug.** Let's take a look at this `Display` implementation that divides by a field that can be zero:
 
 ```rust
 use std::fmt;
