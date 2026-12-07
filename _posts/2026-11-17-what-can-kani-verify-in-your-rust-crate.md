@@ -1,5 +1,5 @@
 ---
-title: "What Can Kani Verify in Your Rust Crate? From the Rust Standard Library to Your Own Project"
+title: "What Can Kani Verify in Your Rust Crate?"
 layout: post
 ---
 Authors: [Aryan Arun](https://github.com/acearyanarun), [Srivatsan Samraj](https://github.com/srivatsansamraj), [Yanjun Chen](https://github.com/CYJ904), [Tianshu Huang](https://github.com/Tianshu-Huang), [Jieyou Zhao](https://github.com/wodex1nhaoIeng)
