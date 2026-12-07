@@ -28,7 +28,7 @@ We'll look at what these different results mean, then walk through a small crate
 
 [Kani](https://model-checking.github.io/kani/) is a model checker for Rust. A unit test runs a function on inputs you choose. Kani analyzes the inputs represented by a proof harness and reports whether its checks hold or whether it found an input that breaks one. Those checks include panics, arithmetic overflow, out-of-bounds accesses, and many kinds of undefined behavior in `unsafe` code.
 
-To verify a function, Kani normally needs a *proof harness*, a small function that creates arbitrary inputs and calls the code under test:
+To verify a function, Kani normally needs a *proof harness*, a small function that creates arbitrary inputs and calls the code under verification:
 
 ```rust
 #[kani::proof]
