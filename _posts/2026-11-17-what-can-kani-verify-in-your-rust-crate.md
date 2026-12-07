@@ -16,7 +16,7 @@ pub fn first_char(s: &str) -> &str {
 
 A unit test could catch this, but only if someone thought to include a string that starts with a multibyte character. Kani can check string inputs up to a chosen size and find the same problem. With `cargo kani autoharness -Z autoharness`, it attempts to generate proof harnesses for functions in your crate. For functions that take strings, such as `first_char`, the `--bounded-arguments` flag lets it generate strings up to a size limit.
 
-We tried this approach on the Rust standard library and its dependencies, which together contain roughly 41,000 functions. We wanted to see how far AutoHarness could get without writing a separate proof harness for each function.
+We tried this approach on the Rust standard library and its dependencies, which together contain (at this point in time) roughly 41,000 functions. We wanted to see how far AutoHarness could get without manually writing a separate proof harness for each function.
 
 Kani generated 26,726 proof harnesses and reported success for 15,535 of them. Of those successes, 5,389 had no checks to run (Kani printed `0 of 0`), so those harnesses passed without checking a property. This does not rule out undefined behavior that needs opt-in checks, such as invalid values or reads of uninitialized memory. A harness for a generic function covers one concrete instantiation, such as `ptr::read::<i32>`.
 
