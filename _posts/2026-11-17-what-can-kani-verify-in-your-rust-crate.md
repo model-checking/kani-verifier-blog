@@ -418,7 +418,7 @@ These functions were not verified, but the skip reasons show where AutoHarness s
 
 To see how this works on a smaller project, we'll use a color-parsing crate with four functions. The examples include a successful proof, a string-handling bug, an overflow that needs a precondition, and a formatting implementation.
 
-Build Kani from source to get the AutoHarness features used in this example.
+Use Kani from `main`, since the released version does not yet include all the AutoHarness features described earlier in this post.
 
 ```sh
 git clone https://github.com/model-checking/kani.git
