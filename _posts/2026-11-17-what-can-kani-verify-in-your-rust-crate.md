@@ -22,7 +22,9 @@ We tried this approach on the Rust standard library and its dependencies, which 
 
 Kani generated 26,726 proof harnesses and reported success for 15,535 of them. Of those successes, 5,389 had no checks to run. This can happen when the code reached by a harness contains no assertions or operations that require the enabled checks. Kani's [empty-harness test](https://github.com/model-checking/kani/blob/main/tests/expected/empty/main.rs) is a simple example. With no checks to fail, Kani reports success. These cases appear as `0 of 0 failed` in each harness's [verification summary](https://model-checking.github.io/kani/verification-results.html#verification-summary).
 
-The remaining results took more work to understand. More than 4,500 failures came from `unsafe` functions, and many involved requirements written in documentation rather than as machine-checkable preconditions, such as a pointer needing to be non-null. Another 14,489 functions were skipped, with a reason recorded for each one.
+AutoHarness first prepares inputs for a function, then asks Kani to check it. Those inputs may violate requirements written only in documentation, such as passing a null pointer to a function that requires a valid one. More than 4,500 failures came from `unsafe` functions, and many involved such requirements. Expressing these requirements as [function contracts](#documented-preconditions) lets Kani verify the function under its preconditions and check that callers satisfy them.
+
+Another 14,489 functions were skipped before verification because AutoHarness could not prepare a suitable harness. Some need input-generation options. For example, the [`first_char` function from the introduction](#first-char-example) is skipped by default because its `&str` argument needs a length bound. Enabling `--bounded-arguments` lets AutoHarness generate bounded strings and run verification. Each recorded [skip reason](#skipped-not-tried) explains what blocked verification, helping the user decide whether to enable an option, implement an input generator, or write a harness by hand.
 
 We'll look at what these different results mean, then walk through a small crate you can try yourself.
 
@@ -44,6 +46,8 @@ fn check_estimate_size() {
     estimate_size(x);
 }
 ```
+
+Here, `kani::any()` represents every possible `u32` value, from zero to `u32::MAX`. Kani therefore considers inputs large enough to make `count * 4` overflow. The [nondeterministic variables tutorial](https://model-checking.github.io/kani/tutorial-nondeterministic-variables.html#nondeterministic-variables) explains this further.
 
 Many harnesses follow this pattern. AutoHarness generates them automatically for functions whose arguments it knows how to construct, then runs verification without changing the source code. Harness generation is deterministic and does not use an LLM.
 
@@ -103,9 +107,9 @@ In this run, more than two thirds of the harnesses for safe functions and safe a
 | `ptr::write::<i32>` | Failed   | 2             |
 | `ptr::read_volatile` | Verified | 0             |
 
-The signature of `ptr::read` accepts any `*const T`, so AutoHarness passes it null, out-of-bounds, and valid pointers. `ptr::read` dereferences the null and out-of-bounds pointers, and Kani reports each case. Those failures are correct: the function really does exhibit undefined behavior for those inputs. Its documentation forbids them, but documentation is not something a tool can check.
+AutoHarness prepares arguments automatically, much as a handwritten harness uses `kani::any()`. The generated pointer inputs include null, out-of-bounds, and valid pointers. The type `*const T` allows these pointer values, but `ptr::read` requires its caller to supply a pointer valid for reading a `T`. That extra requirement is written in its documentation. AutoHarness does not read the documentation to constrain the generated inputs, so Kani also checks the function with invalid pointers and reports undefined behavior when they are dereferenced.
 
-`ptr::read_volatile` has the same requirement, yet it verified. The difference is that the Verify Rust Std Lib project has already written that requirement down as a precondition, `#[safety::requires(ub_checks::can_dereference(src))]`, so AutoHarness checks it only for valid pointers. The [section on failures](#failure-a-question-not-a-verdict) shows how to do the same for your own functions.
+A function contract makes that extra requirement available to Kani as a precondition. For `ptr::read_volatile`, the Verify Rust Std Lib project has added `#[safety::requires(ub_checks::can_dereference(src))]`. AutoHarness still generates pointer inputs, but its contract harness assumes this condition before checking the function, excluding null and out-of-bounds pointers from that proof. With contract checking enabled, Kani also checks the condition at call sites, so a caller that can pass an invalid pointer fails verification. The [`read_first` example](#documented-preconditions) shows how to express this requirement for your own function.
 
 The run also included:
 
@@ -230,6 +234,8 @@ Failed Checks: attempt to divide by zero
 | Crate    | Selected Function                 | Kind of Automatic Harness | Verification Result |
 | my_crate | <Ratio as std::fmt::Display>::fmt | #[kani::proof]            | Failure             |
 ```
+
+<a id="documented-preconditions"></a>
 
 **2. A rule that only the documentation states.** This is what happened with `ptr::read` in the standard library. The function requires a valid pointer, but that requirement has to be expressed as a precondition for Kani to use it. For a similar function, the precondition takes one line:
 
