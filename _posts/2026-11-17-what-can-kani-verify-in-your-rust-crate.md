@@ -63,22 +63,20 @@ AutoHarness is still experimental, so it requires `-Z autoharness`. The [AutoHar
 
 ## Case study: the Rust standard library
 
-The [Verify Rust Std Lib](https://github.com/model-checking/verify-rust-std) project is a community effort to verify the Rust standard library. The standard library is a difficult target for automatic harness generation. It is large, makes extensive use of generics, and contains a significant amount of `unsafe` code. Its size creates thousands of verification tasks. For generic functions, AutoHarness must find concrete types that satisfy the trait bounds, and it skips functions when it cannot find suitable types. Many `unsafe` functions also have safety preconditions that AutoHarness cannot infer from documentation.
+The [Verify Rust Std Lib](https://github.com/model-checking/verify-rust-std) project is a community effort to verify the Rust standard library. We applied AutoHarness to `core`, `alloc`, `std`, and dependencies such as `compiler_builtins`, `hashbrown` and `libc` using the project's `scripts/run-kani.sh --run autoharness` workflow. It invokes `kani autoharness -Z autoharness --std ./library`, along with the unstable features needed for the library's contracts.
 
-### How the results were collected
+The standard library is a difficult target for automatic harness generation. It is large, makes extensive use of generics, and contains a significant amount of `unsafe` code. Its size creates thousands of verification tasks. For generic functions, AutoHarness must find concrete types that satisfy the trait bounds, and it skips functions when it cannot find suitable types. Many `unsafe` functions also have safety preconditions that AutoHarness cannot infer from documentation.
 
-The project's scripts run AutoHarness on the whole library using `kani autoharness -Z autoharness --std ./library`, along with the unstable features needed for the library's contracts (`scripts/run-kani.sh --run autoharness`). This includes `core`, `alloc`, `std`, and dependencies such as `compiler_builtins`, `hashbrown` and `libc`.
+### What the numbers say
 
-A parser reads the verification log and records one of four verdicts for each generated harness:
+The numbers below come from the run of 2026-11-16, with Kani built from `main` at commit [`0aac16ef6`](https://github.com/model-checking/kani/commit/0aac16ef6) and the library of verify-rust-std as of [#638](https://github.com/model-checking/verify-rust-std/pull/638), which is synced to `nightly-2026-10-23`, on `x86_64-unknown-linux-gnu`.
+
+We parsed the verification log to assign each generated harness one of four verdicts.
 
 - **Verified** means Kani reported success.
 - **Failed** means a check failed or the harness reached code Kani could not model.
 - **Timed out** means Kani exceeded the time limit.
 - **Error** means Kani stopped before reaching a verdict, for example because it ran out of memory.
-
-The numbers below come from the run of 2026-11-16, with Kani built from `main` at commit [`0aac16ef6`](https://github.com/model-checking/kani/commit/0aac16ef6) and the library of verify-rust-std as of [#638](https://github.com/model-checking/verify-rust-std/pull/638), which is synced to `nightly-2026-10-23`, on `x86_64-unknown-linux-gnu`.
-
-### What the numbers say
 
 AutoHarness identified 41,215 candidate functions for verification. It generated 26,726 harnesses and skipped 14,489 functions. Every generated harness had a recorded outcome.
 
