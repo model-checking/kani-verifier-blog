@@ -166,17 +166,9 @@ AutoHarness verifies `foo::<i32, 2>`, choosing `i32` for `T` and `2` for `N`. Bo
 | my_crate | foo::<i32, 2>     | #[kani::proof]            | Failure             |
 ```
 
-**Which inputs.** For integer, `bool`, and `char` arguments, AutoHarness generates inputs representing every value allowed by the type. For example, a `bool` argument can be either `true` or `false`, and a `u8` argument can be any integer from 0 to 255. A successful verification covers both boolean values or all 256 `u8` values, subject to any preconditions on the function.
+**Which inputs.** A successful result applies to the inputs AutoHarness generates, so we need to know which values those include. For integer, `bool`, and `char` arguments, AutoHarness covers every value allowed by the type: both `true` and `false` for a `bool`, or all integers from 0 to 255 for a `u8`. Any preconditions on the function further restrict which inputs are checked.
 
-For pointers and containers, the generated inputs have additional restrictions:
-
-- Generated raw pointers are always aligned, and their pointees in the valid state are always initialized. Misaligned-pointer bugs are therefore not covered by these generated inputs.
-- Generated `Rc` and `Arc` values start with one strong reference and no weak references, so states with existing owners or weak references are not explored.
-- A generated `Vec` has capacity `len.max(1)`, so other capacity states are not explored.
-
-References and pointers passed as separate arguments never alias each other. The [soundness caveats](https://model-checking.github.io/kani/reference/experimental/autoharness.html#soundness-caveats) section of the Kani Book explains these restrictions.
-
-Some argument types also require a size limit. For example, AutoHarness can generate `&str` arguments up to a maximum length when you enable `--bounded-arguments`. Verification then covers strings up to that limit; a bug requiring a longer string could be missed. Consider the `first_char` function from the introduction:
+For some types, AutoHarness needs a size limit. For example, it generates `&str` arguments only when you enable `--bounded-arguments`, which limits their length. Consider the `first_char` function from the introduction:
 
 ```rust
 pub fn first_char(s: &str) -> &str {
@@ -217,9 +209,17 @@ pub fn first_char(s: &str) -> &str {
 | my_crate | first_char        | #[kani::proof] (bounded)  | Success             |
 ```
 
-The success applies to strings up to 4 bytes long, as the `(bounded)` marker indicates. Kani prints the bounds used in each run. You can increase them with `--string-bound`, `--slice-bound` and `--bounded-arbitrary-bound`, though verification may take longer.
+The `(bounded)` marker matters: this success proves that the checks pass for every valid UTF-8 string up to 4 bytes long. It says nothing about longer strings. Kani prints the bounds used in each run. You can increase them with `--string-bound`, `--slice-bound` and `--bounded-arbitrary-bound`, though verification may take longer.
 
 Input size limits determine which inputs are generated. The [loop-unwinding limit](https://model-checking.github.io/kani/tutorial-loop-unwinding.html) controls how many loop iterations Kani expands while analyzing those inputs. If a loop can exceed that limit, Kani reports a failed unwinding check; it does not establish a successful proof for those inputs.
+
+The string example shows why it matters to know which inputs AutoHarness generates. For a `Vec`, length is only part of the picture: it also has a capacity, the number of elements it can hold without reallocating. AutoHarness sets that capacity to the vector's length, or 1 when empty. A successful run therefore does not cover other capacity values.
+
+For shared values such as `Rc` and `Arc`, the number of references matters too. AutoHarness starts each generated value with one strong reference and no weak references. It does not cover situations where other owners or weak references already exist.
+
+For pointers, we also need to consider the memory they refer to. Generated raw pointers are always aligned, and when they point to a valid object, its memory is initialized. Separate reference or pointer arguments never refer to the same memory. Bugs that require misalignment, uninitialized pointees, or sharing between arguments are therefore not covered by these inputs.
+
+These restrictions apply even without a `(bounded)` marker. A success covers the generated inputs; it does not rule out bugs that require one of these omitted cases. The [soundness caveats](https://model-checking.github.io/kani/reference/experimental/autoharness.html#soundness-caveats) section of the Kani Book explains the restrictions in more detail.
 
 ### Failure: a question, not a verdict
 
@@ -271,7 +271,23 @@ Failed Checks: dereference failure: pointer outside object bounds
  File: "src/lib.rs", line 2, in read_first
 ```
 
-With the precondition, Kani checks the function only for valid pointers, and verification succeeds. The requirement is now part of the contract, so a caller verified against it must also prove that it passes a valid pointer.
+With the precondition, Kani verifies `read_first` for valid pointers, and verification succeeds. But callers must satisfy the same requirement. For example, this caller passes a null pointer:
+
+```rust
+#[kani::proof]
+fn caller_passes_null() {
+    unsafe { read_first(std::ptr::null()); }
+}
+```
+
+With contract checking enabled, Kani reports a failed precondition check. The relevant output is:
+
+```text
+Failed Checks: kani::mem::can_dereference(ptr)
+VERIFICATION:- FAILED
+```
+
+The pointer requirement is now an explicit part of verifying callers, instead of a rule they must find in the documentation.
 
 A precondition can also restrict verification to inputs that avoid a documented panic. For example, `char::to_digit` documents a panic for a radix outside `2..=36`. Adding `#[kani::requires((2..=36).contains(&radix))]` restricts verification to that range, but also makes Kani report a precondition failure for any caller that can pass a radix outside it. This applies to ordinary harnesses with `-Z function-contracts`, even without `stub_verified`. It does not verify the documented panic behavior.
 
