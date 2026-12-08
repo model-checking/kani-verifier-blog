@@ -97,7 +97,7 @@ The results also vary by function type. The project's analysis tool classifies f
 | Safe abstraction | 1,328     | 71.2%    | 20.6%  | 4.7%      | 3.4%  |
 | Unsafe           | 5,573     | 16.5%    | 81.8%  | 1.6%      | 0.1%  |
 
-(The tool could not classify the remaining 4,843 harnesses; about half of them are instantiations of generic functions. These harnesses still have verdicts and are included in the outcome table above. Only their function kind is missing.)
+(Our analysis script could not classify the remaining 4,843 harnesses. It looks up each harness by its exact name in a scan of the library's function definitions. AutoHarness names a harness after the instantiation it verifies, such as `panicking::begin_panic::<i32>`, while the scan lists the generic definition, `panicking::begin_panic`, so the lookup fails. When we reran the scan on macOS with the same Kani commit, about 92% of the 4,843 names matched a definition once generic arguments were ignored. That points to naming mismatches as the likely cause for most of them, but it is not proof for each harness: about 40% of those names matched more than one candidate definition. Most of the rest is Kani's own library code and code added by the Verify Rust Std Lib fork. Because the original run was on Linux, these figures are estimates. The classification only affects how we grouped the results: all 4,843 harnesses have verdicts and are counted in the outcome table above.)
 
 In this run, more than two thirds of the harnesses for safe functions and safe abstractions verified. More than four out of five harnesses for unsafe functions failed. That does not mean the underlying `unsafe` code is broken. Consider these three functions:
 
@@ -109,12 +109,12 @@ In this run, more than two thirds of the harnesses for safe functions and safe a
 
 AutoHarness prepares arguments automatically, much as a handwritten harness uses `kani::any()`. The generated pointer inputs include null, out-of-bounds, and valid pointers. The type `*const T` allows these pointer values, but `ptr::read` requires its caller to supply a pointer valid for reading a `T`. That extra requirement is written in its documentation. AutoHarness does not read the documentation to constrain the generated inputs, so Kani also checks the function with invalid pointers and reports undefined behavior when they are dereferenced.
 
-A function contract makes that extra requirement available to Kani as a precondition. For `ptr::read_volatile`, the Verify Rust Std Lib project has added `#[safety::requires(ub_checks::can_dereference(src))]`. AutoHarness still generates pointer inputs, but its contract harness assumes this condition before checking the function, excluding null and out-of-bounds pointers from that proof. With `-Z function-contracts`, Kani normally also checks the condition at call sites, so a caller that can pass an invalid pointer fails verification. Our run did not include those call-site checks: the project's script passes `--no-assert-contracts`, which keeps the contract harnesses but turns off the precondition checks in callers. The [`read_first` example](#documented-preconditions) shows how to express this requirement for your own function.
+A function contract makes that extra requirement available to Kani as a precondition. For `ptr::read_volatile`, the Verify Rust Std Lib project has added `#[safety::requires(ub_checks::can_dereference(src))]`. AutoHarness still generates pointer inputs, but its contract harness assumes this condition before checking the function, excluding null and out-of-bounds pointers from that proof. With `-Z function-contracts`, Kani normally also checks the condition at call sites, so a caller that can pass an invalid pointer fails verification. The project's `run-kani.sh` autoharness workflow passes `--no-assert-contracts`, which keeps the contract harnesses but turns off these checks in callers, so results from that workflow do not include them. The [`read_first` example](#documented-preconditions) shows how to express this requirement for your own function.
 
 The run also included:
 
-- **Generic code.** 6,526 harnesses check a generic function, and 4,824 of them (74%) verified. For each one, AutoHarness picked a concrete type and verified that version, such as `ptr::read::<i32>`. The summary table prints that name, and the result holds for that instantiation only. We explain how the type is chosen [later in the post](#which-instantiation).
-- **Formatting.** 1,130 harnesses check formatting implementations such as `Debug` and `Display`, and 901 of them verified. Formatting code runs in log lines, error messages and panic messages, and it can panic or overflow like any other code. The [`Ratio` example](#real-bug-example) below divides by zero inside `Display`. A handwritten harness exists only if someone decides a function needs one. AutoHarness does not depend on that choice: it attempts a harness for each candidate function in the crate, so these implementations were checked wherever it could generate one.
+- **Generic code.** For a generic function, AutoHarness picks a concrete type and verifies that version, such as `ptr::read::<i32>`. The summary table prints that name, and the result holds for that instantiation only. We explain how the type is chosen [later in the post](#which-instantiation).
+- **Formatting.** In our run, 1,275 harnesses checked formatting implementations, and 996 of them verified. They cover `Debug` and `Display`, which Kani 0.68.0 already supports, and the other `fmt` traits, which Kani added after 0.68.0 and the commit we used includes. Formatting code runs in log lines, error messages and panic messages, and it can panic or overflow like any other code. The [`Ratio` example](#real-bug-example) below divides by zero inside `Display`. A handwritten harness exists only if someone decides a function needs one. AutoHarness does not depend on that choice: it attempts a harness for each candidate function in the crate, so these implementations were checked wherever it could generate one.
 - **Small, total functions.** Functions such as `char::len_utf8` and `time::Duration::from_secs` verify outright. Their result holds for every input.
 
 There are still functions that AutoHarness cannot handle automatically, including those with unsupported argument types or inputs that require bounds. For example, AutoHarness skips the [`first_char` function from the introduction](#first-char-example) by default because its `&str` argument requires a string-length bound, enabled with `--bounded-arguments`. Other harnesses are too expensive to verify within the time limit. The next section looks at these cases using smaller examples.
@@ -359,7 +359,9 @@ With `cargo kani autoharness -Z autoharness --constructor-args`:
 
 `--constructor-args` also assumes conditions that a type asserts about its fields in at least two of its methods. Because both mechanisms may rule out values that are in fact valid, they are opt-in, and the results they affect are normally marked `(ctor)`. One exception is a type with its own `Arbitrary` implementation: its generated values are still filtered by mined invariants under `--constructor-args`, but the harness currently has no `(ctor)` marker and no note is printed. The absence of the marker therefore does not guarantee that no such filtering occurred.
 
-**What if a filter rejects every input?** A filter that rejects everything can make a function unreachable during verification. That would not be a useful proof. AutoHarness checks for this case. Here, a typo in the constructor rejects every value:
+<a id="percent-example"></a>
+
+**What if a filter rejects every input?** A filter that rejects everything can make a function unreachable during verification. That would not be a useful proof. AutoHarness checks for this case in builds newer than Kani 0.68.0. Here, a typo in the constructor rejects every value:
 
 ```rust
 pub struct Percent {
@@ -422,24 +424,16 @@ These functions were not verified, but the skip reasons show where AutoHarness s
 
 To see how this works on a smaller project, we wrote a small color-parsing crate, `tinycolor`, for this post. You can recreate it from the source below. Its four functions give a successful proof, a string-handling bug, an overflow that needs a precondition, and a formatting implementation.
 
-At the time of writing, the latest Kani release (0.68.0) predates several AutoHarness changes used in this post, such as the vacuity check and the bound options. Build Kani from source at the commit we used for the standard library run:
+Install the latest Kani release and create the crate:
 
 ```sh
-git clone https://github.com/model-checking/kani.git
-cd kani
-git checkout 0aac16ef6
-git submodule update --init
-```
-
-Install the [build dependencies for your platform](https://model-checking.github.io/kani/build-from-source.html#dependencies), then build Kani and create the example crate in the same shell.
-
-```sh
-cargo build-dev
-export PATH="$PWD/scripts:$PATH"
-cd ..
+cargo install --locked kani-verifier
+cargo kani setup
 cargo new --lib tinycolor
 cd tinycolor
 ```
+
+This walkthrough produces the results shown below with Kani 0.68.0, the latest release at the time of writing, apart from line numbers inside the standard library. Our standard library run used a newer, unreleased commit, [`0aac16ef6`](https://github.com/model-checking/kani/commit/0aac16ef6). Three behaviors described earlier in the post are available in that commit but not in release 0.68.0: the vacuity check in the [`Percent` example](#percent-example), the `--string-bound`, `--slice-bound` and `--bounded-arbitrary-bound` options along with the bounds Kani prints, and the final `()` attempt when [choosing a generic instantiation](#which-instantiation). To try them, [build Kani from source](https://model-checking.github.io/kani/build-from-source.html) at that commit.
 
 `cargo new --lib` creates a library whose `src/lib.rs` contains only a placeholder `add` function and test. AutoHarness looks for functions to verify in your crate, so replace that file with the following code:
 
