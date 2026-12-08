@@ -22,11 +22,9 @@ We tried this approach on the Rust standard library and its dependencies, which 
 
 Kani generated 26,726 proof harnesses and reported success for 15,535 of them. Of those successes, 5,389 had no checks to run. This can happen when the code reached by a harness contains no assertions or operations that require the enabled checks. Kani's [empty-harness test](https://github.com/model-checking/kani/blob/main/tests/expected/empty/main.rs) is a simple example. With no checks to fail, Kani reports success. These cases appear as `0 of 0 failed` in each harness's [verification summary](https://model-checking.github.io/kani/verification-results.html#verification-summary).
 
-AutoHarness first prepares inputs for a function, then asks Kani to check it. Those inputs may violate requirements written only in documentation, such as passing a null pointer to a function that requires a valid one. More than 4,500 failures came from `unsafe` functions, and many involved such requirements. Expressing these requirements as [function contracts](#documented-preconditions) lets Kani verify the function under its preconditions and check that callers satisfy them.
+The remaining results took more work to understand. More than 4,500 failures came from `unsafe` functions, and many involved input requirements written only in documentation. Such requirements can be made explicit with [function contracts](#autoharness-preconditions). Another 14,489 functions were skipped before verification, with a [reason recorded for each one](#skipped-not-tried).
 
-Another 14,489 functions were skipped before verification because AutoHarness could not prepare a suitable harness. Some need input-generation options. For example, the [`first_char` function from the introduction](#first-char-example) is skipped by default because its `&str` argument needs a length bound. Enabling `--bounded-arguments` lets AutoHarness generate bounded strings and run verification. Each recorded [skip reason](#skipped-not-tried) explains what blocked verification, helping the user decide whether to enable an option, implement an input generator, or write a harness by hand.
-
-We'll look at what these different results mean, then walk through a small crate you can try yourself.
+To understand these outcomes, we'll first look at how AutoHarness generates proof harnesses and uses contracts, then return to the standard library results.
 
 ## Proofs without writing proofs
 
@@ -55,9 +53,13 @@ Many harnesses follow this pattern. AutoHarness generates them automatically for
 cargo kani autoharness -Z autoharness
 ```
 
-If a function has a [function contract](https://model-checking.github.io/kani/reference/experimental/contracts.html), AutoHarness verifies the contract instead. At the end, Kani summarizes the verification results and lists skipped functions with their reasons. AutoHarness is still experimental, so it requires `-Z autoharness`. The [AutoHarness chapter of the Kani Book](https://model-checking.github.io/kani/reference/experimental/autoharness.html) covers the available options.
+<a id="autoharness-preconditions"></a>
 
-This gives us an initial picture of what Kani can check automatically and where we still need to write harnesses or improve the tooling.
+An input can have the right Rust type and still violate a function's requirements. For example, a `*const u32` argument can be null, while a function that dereferences it may require it to point to a valid `u32`. AutoHarness cannot infer that requirement from documentation. A [function contract](https://model-checking.github.io/kani/reference/experimental/contracts.html) can express it as a precondition. AutoHarness verifies the contract assuming its preconditions. With contract checking enabled, Kani also checks those preconditions when verifying callers.
+
+Some arguments also need input-generation options. For the [`first_char` function from the introduction](#first-char-example), AutoHarness needs `--bounded-arguments` to generate strings up to a length bound. Without that option, it skips the function before verification and reports the reason. The [skip table](#skipped-not-tried) shows other limitations and how to address them.
+
+AutoHarness is still experimental, so it requires `-Z autoharness`. The [AutoHarness chapter of the Kani Book](https://model-checking.github.io/kani/reference/experimental/autoharness.html) covers the available options.
 
 ## Case study: the Rust standard library
 
