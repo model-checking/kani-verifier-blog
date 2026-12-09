@@ -422,20 +422,27 @@ These functions were not verified, but the skip reasons show where AutoHarness s
 
 ## Try it on your own crate
 
-To see how this works on a smaller project, we wrote a small color-parsing crate, `tinycolor`, for this post. You can recreate it from the source below. Its four functions give a successful proof, a string-handling bug, an overflow that needs a precondition, and a formatting implementation.
+To see how this works on a smaller project, we'll use a color-parsing crate with four functions. The examples include a successful proof, a string-handling bug, an overflow that needs a precondition, and a formatting implementation.
 
-Install the latest Kani release and create the crate:
+Build Kani from source to get the AutoHarness features used in this example.
 
 ```sh
-cargo install --locked kani-verifier
-cargo kani setup
+git clone https://github.com/model-checking/kani.git
+cd kani
+git submodule update --init
+```
+
+Install the [build dependencies for your platform](https://model-checking.github.io/kani/build-from-source.html#dependencies), then build Kani and create the example crate in the same shell.
+
+```sh
+cargo build-dev
+export PATH="$PWD/scripts:$PATH"
+cd ..
 cargo new --lib tinycolor
 cd tinycolor
 ```
 
-This walkthrough produces the results shown below with Kani 0.68.0, the latest release at the time of writing, apart from line numbers inside the standard library. Our standard library run used a newer, unreleased commit, [`0aac16ef6`](https://github.com/model-checking/kani/commit/0aac16ef6). Three behaviors described earlier in the post are available in that commit but not in release 0.68.0: the vacuity check in the [`Percent` example](#percent-example), the `--string-bound`, `--slice-bound` and `--bounded-arbitrary-bound` options along with the bounds Kani prints, and the final `()` attempt when [choosing a generic instantiation](#which-instantiation). To try them, [build Kani from source](https://model-checking.github.io/kani/build-from-source.html) at that commit.
-
-`cargo new --lib` creates a library whose `src/lib.rs` contains only a placeholder `add` function and test. AutoHarness looks for functions to verify in your crate, so replace that file with the following code:
+Replace `src/lib.rs` with the following:
 
 ```rust
 use std::fmt;
