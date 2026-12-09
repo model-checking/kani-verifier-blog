@@ -22,7 +22,7 @@ We tried this approach on the Rust standard library and its dependencies, which 
 
 Kani generated 26,726 proof harnesses and reported success for 15,535 of them. Of those successes, 5,389 had no checks to run. This can happen when the code reached by a harness contains no assertions or operations that require the enabled checks. Kani's [empty-harness test](https://github.com/model-checking/kani/blob/main/tests/expected/empty/main.rs) is a simple example. With no checks to fail, Kani reports success. These cases appear as `0 of 0 failed` in each harness's [verification summary](https://model-checking.github.io/kani/verification-results.html#verification-summary).
 
-The remaining results took more work to understand. More than 4,500 failures came from `unsafe` functions, and many involved input requirements written only in documentation. Such requirements can be made explicit with [function contracts](#autoharness-preconditions). Another 14,489 functions were skipped before verification, with a [reason recorded for each one](#skipped-not-tried).
+The remaining results took more work to understand. More than 4,500 failures came from `unsafe` functions. AutoHarness generates arguments from their types, so a pointer argument can be null or point out of bounds. Many `unsafe` functions accept only valid pointers, and say so only in their documentation. A [function contract](#autoharness-preconditions) writes that requirement down in a form Kani can use. Another 14,489 functions never reached verification: AutoHarness could not generate a suitable harness for them, so it skipped them and [reported a reason for each one](#skipped-not-tried).
 
 To understand these outcomes, we'll first look at how AutoHarness generates proof harnesses and uses contracts, then return to the standard library results.
 
@@ -55,9 +55,9 @@ cargo kani autoharness -Z autoharness
 
 <a id="autoharness-preconditions"></a>
 
-An input can have the right Rust type and still violate a function's requirements. For example, a `*const u32` argument can be null, while a function that dereferences it may require it to point to a valid `u32`. AutoHarness cannot infer that requirement from documentation. A [function contract](https://model-checking.github.io/kani/reference/experimental/contracts.html) can express it as a precondition. AutoHarness verifies the contract assuming its preconditions. With contract checking enabled, Kani also checks those preconditions when verifying callers.
+An input can have the right Rust type and still violate a function's requirements. For example, a `*const u32` argument can be null, while a function that dereferences it may require it to point to a valid `u32`. AutoHarness cannot infer that requirement from documentation. A [function contract](https://model-checking.github.io/kani/reference/experimental/contracts.html) can state it as a precondition. When a function has one, AutoHarness generates a harness for the contract: it still generates arbitrary pointers, but assumes the precondition before calling the function, so only valid pointers reach it. With contract checking enabled, Kani also checks the precondition when verifying callers.
 
-Some arguments also need input-generation options. For the [`first_char` function from the introduction](#first-char-example), AutoHarness needs `--bounded-arguments` to generate strings up to a length bound. Without that option, it skips the function before verification and reports the reason. The [skip table](#skipped-not-tried) shows other limitations and how to address them.
+When AutoHarness cannot generate a suitable harness for a function, for example because it does not know how to construct one of the arguments, it skips the function and reports the reason. A skipped function is not verified. Some skips only need an option. For the [`first_char` function from the introduction](#first-char-example), AutoHarness needs `--bounded-arguments` to generate strings up to a length bound. The [skip table](#skipped-not-tried) shows other reasons and how to address them.
 
 AutoHarness is still experimental, so it requires `-Z autoharness`. The [AutoHarness chapter of the Kani Book](https://model-checking.github.io/kani/reference/experimental/autoharness.html) covers the available options.
 
@@ -97,7 +97,7 @@ The results also vary by function type. The project's analysis tool classifies f
 | Safe abstraction | 1,328     | 71.2%    | 20.6%  | 4.7%      | 3.4%  |
 | Unsafe           | 5,573     | 16.5%    | 81.8%  | 1.6%      | 0.1%  |
 
-(The tool could not classify the remaining 4,843 harnesses; about half of them are instantiations of generic functions.)
+(Our analysis script could not classify the remaining 4,843 harnesses. It looks up each harness by its exact name in a scan of the library's function definitions. AutoHarness names a harness after the instantiation it verifies, such as `panicking::begin_panic::<i32>`, while the scan lists the generic definition, `panicking::begin_panic`, so the lookup fails. When we reran the scan on macOS with the same Kani commit, about 92% of the 4,843 names matched a definition once generic arguments were ignored. That points to naming mismatches as the likely cause for most of them, but it is not proof for each harness: about 40% of those names matched more than one candidate definition. Most of the rest is Kani's own library code and code added by the Verify Rust Std Lib fork. Because the original run was on Linux, these figures are estimates. The classification only affects how we grouped the results: all 4,843 harnesses have verdicts and are counted in the outcome table above.)
 
 In this run, more than two thirds of the harnesses for safe functions and safe abstractions verified. More than four out of five harnesses for unsafe functions failed. That does not mean the underlying `unsafe` code is broken. Consider these three functions:
 
@@ -109,12 +109,12 @@ In this run, more than two thirds of the harnesses for safe functions and safe a
 
 AutoHarness prepares arguments automatically, much as a handwritten harness uses `kani::any()`. The generated pointer inputs include null, out-of-bounds, and valid pointers. The type `*const T` allows these pointer values, but `ptr::read` requires its caller to supply a pointer valid for reading a `T`. That extra requirement is written in its documentation. AutoHarness does not read the documentation to constrain the generated inputs, so Kani also checks the function with invalid pointers and reports undefined behavior when they are dereferenced.
 
-A function contract makes that extra requirement available to Kani as a precondition. For `ptr::read_volatile`, the Verify Rust Std Lib project has added `#[safety::requires(ub_checks::can_dereference(src))]`. AutoHarness still generates pointer inputs, but its contract harness assumes this condition before checking the function, excluding null and out-of-bounds pointers from that proof. With contract checking enabled, Kani also checks the condition at call sites, so a caller that can pass an invalid pointer fails verification. The [`read_first` example](#documented-preconditions) shows how to express this requirement for your own function.
+A function contract makes that extra requirement available to Kani as a precondition. For `ptr::read_volatile`, the Verify Rust Std Lib project has added `#[safety::requires(ub_checks::can_dereference(src))]`. AutoHarness still generates pointer inputs, but its contract harness assumes this condition before checking the function, excluding null and out-of-bounds pointers from that proof. With `-Z function-contracts`, Kani normally also checks the condition at call sites, so a caller that can pass an invalid pointer fails verification. The project's `run-kani.sh` autoharness workflow passes `--no-assert-contracts`, which keeps the contract harnesses but turns off these checks in callers, so results from that workflow do not include them. The [`read_first` example](#documented-preconditions) shows how to express this requirement for your own function.
 
 The run also included:
 
-- **Generic code.** 6,526 harnesses check a concrete instantiation of a generic function, such as `ptr::read::<i32>`. AutoHarness chooses the type itself, and 4,824 of them (74%) verified.
-- **Formatting.** 1,130 harnesses check `Debug` or `Display` implementations, which handwritten harnesses rarely cover. 901 of them verified.
+- **Generic code.** For a generic function, AutoHarness picks a concrete type and verifies that version, such as `ptr::read::<i32>`. The summary table prints that name, and the result holds for that instantiation only. We explain how the type is chosen [later in the post](#which-instantiation).
+- **Formatting.** In our run, 1,275 harnesses checked formatting implementations, and 996 of them verified. They cover `Debug` and `Display`, which Kani 0.68.0 already supports, and the other `fmt` traits, which Kani added after 0.68.0 and the commit we used includes. Formatting code runs in log lines, error messages and panic messages, and it can panic or overflow like any other code. The [`Ratio` example](#real-bug-example) below divides by zero inside `Display`. A handwritten harness exists only if someone decides a function needs one. AutoHarness does not depend on that choice: it attempts a harness for each candidate function in the crate, so these implementations were checked wherever it could generate one.
 - **Small, total functions.** Functions such as `char::len_utf8` and `time::Duration::from_secs` verify outright. Their result holds for every input.
 
 There are still functions that AutoHarness cannot handle automatically, including those with unsupported argument types or inputs that require bounds. For example, AutoHarness skips the [`first_char` function from the introduction](#first-char-example) by default because its `&str` argument requires a string-length bound, enabled with `--bounded-arguments`. Other harnesses are too expensive to verify within the time limit. The next section looks at these cases using smaller examples.
@@ -149,7 +149,9 @@ The comparison is reversed: `is_even(2)` returns `false`. AutoHarness still repo
 
 For loops, [loop contracts](https://model-checking.github.io/kani/reference/experimental/loop-contracts.html) state conditions that must hold before the loop starts and after each iteration. Kani checks these conditions and uses them to reason about the loop without expanding every iteration. With suitable conditions, it can prove the expected behavior for any number of iterations. This can cover any input size, as long as the harness does not separately limit input sizes.
 
-**Which instantiation.** For a generic function, AutoHarness chooses one concrete type that satisfies its trait bounds. It verifies that instantiation, not every possible version of the function. Each `usize` const generic parameter, such as an array length, is instantiated with `2`. Consider:
+<a id="which-instantiation"></a>
+
+**Which instantiation.** Kani verifies concrete code, so for a generic function AutoHarness picks one set of types and generates one harness for it. It first tries common types in this order, using the same type for every type parameter: `i32`, `u32`, `usize`, `u8`, `i64`, `u64`, `f64`, `f32`, `bool`, `char`. It takes the first one that satisfies the trait bounds. If none does, it tries a limited number of other combinations, including types that implement the required traits, and finally `()`. A `usize` const generic parameter, such as an array length, is set to `2`. If nothing fits, or a const generic parameter has another type such as `bool`, AutoHarness skips the function. These are the generic rows in the [skip table](#skipped-not-tried). Consider:
 
 ```rust
 fn foo<T: Eq, const N: usize>(x: [T; N], y: [T; N]) {
@@ -159,7 +161,7 @@ fn foo<T: Eq, const N: usize>(x: [T; N], y: [T; N]) {
 }
 ```
 
-AutoHarness verifies `foo::<i32, 2>`, choosing `i32` for `T` and `2` for `N`. Both inputs are therefore two-element `i32` arrays. Kani finds inputs where the arrays are equal and reports a failure. The summary table shows the chosen type and array length explicitly.
+AutoHarness verifies `foo::<i32, 2>`, choosing `i32` for `T` and `2` for `N`. Both inputs are therefore two-element `i32` arrays. Kani finds inputs where the arrays are equal and reports a failure. The summary table shows the chosen type and array length explicitly. Had it succeeded, the result would not cover `foo::<u64, 3>` or any other instantiation.
 
 ```text
 | Crate    | Selected Function | Kind of Automatic Harness | Verification Result |
@@ -224,6 +226,8 @@ These restrictions apply even without a `(bounded)` marker. A success covers the
 ### Failure: a question, not a verdict
 
 A failure may point to a bug, a missing precondition, an input the program would never create, or an unsupported operation. The four cases below illustrate these possibilities.
+
+<a id="real-bug-example"></a>
 
 **1. A real bug.** Let's take a look at this `Display` implementation that divides by a field that can be zero:
 
@@ -355,7 +359,9 @@ With `cargo kani autoharness -Z autoharness --constructor-args`:
 
 `--constructor-args` also assumes conditions that a type asserts about its fields in at least two of its methods. Because both mechanisms may rule out values that are in fact valid, they are opt-in, and the results they affect are normally marked `(ctor)`. One exception is a type with its own `Arbitrary` implementation: its generated values are still filtered by mined invariants under `--constructor-args`, but the harness currently has no `(ctor)` marker and no note is printed. The absence of the marker therefore does not guarantee that no such filtering occurred.
 
-**What if a filter rejects every input?** A filter that rejects everything can make a function unreachable during verification. That would not be a useful proof. AutoHarness checks for this case. Here, a typo in the constructor rejects every value:
+<a id="percent-example"></a>
+
+**What if a filter rejects every input?** A filter that rejects everything can make a function unreachable during verification. That would not be a useful proof. AutoHarness checks for this case in builds newer than Kani 0.68.0. Here, a typo in the constructor rejects every value:
 
 ```rust
 pub struct Percent {
