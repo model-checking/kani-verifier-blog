@@ -361,7 +361,7 @@ With `cargo kani autoharness -Z autoharness --constructor-args`:
 
 <a id="percent-example"></a>
 
-**What if a filter rejects every input?** A filter that rejects everything can make a function unreachable during verification. That would not be a useful proof. AutoHarness checks for this case in builds newer than Kani 0.68.0. Here, a typo in the constructor rejects every value:
+**What if a filter rejects every input?** A filter that rejects everything can make a function unreachable during verification. That would not be a useful proof. AutoHarness checks for this case. Here, a typo in the constructor rejects every value:
 
 ```rust
 pub struct Percent {
