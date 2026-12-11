@@ -16,29 +16,15 @@ pub fn first_char(s: &str) -> &str {
 
 `first_char("hello")` returns `"h"`, and `first_char("")` returns `""`. Both look fine. But `first_char("é")` panics: `é` takes two bytes in UTF-8, and `&s[..1]` cuts it in half.
 
-A unit test could catch this, but only if someone thought to include a string that starts with a multibyte character. Kani can check string inputs up to a chosen size and find the same problem. With `cargo kani autoharness -Z autoharness`, it attempts to generate proof harnesses[^proof-harness] for functions in your crate. For functions that take strings, such as `first_char`, the `--bounded-arguments` flag lets it generate strings up to a size limit.
+A unit test could catch this, but only if someone thought to include a string that starts with a multibyte character. Kani, a verifier for Rust, can check every string up to a chosen length and find the same bug. With AutoHarness, it does so without anyone writing a test or a proof: `cargo kani autoharness -Z autoharness` generates a proof harness[^proof-harness] for each function it can, and verifies it.
 
-We tried this approach on the Rust standard library and its dependencies, which together contained 41,741 functions as of November 2026. We wanted to see how far AutoHarness could get without manually writing a separate proof harness for each function.
+We tried this on the Rust standard library and its dependencies, which together contained 41,741 functions as of November 2026. AutoHarness generated 26,726 harnesses, and Kani reported success for 15,535 of them. Those numbers take some reading. Some successes had nothing to check. Many failures are expected rather than bugs: AutoHarness does not read documentation, so an `unsafe` function without a [contract](#autoharness-preconditions) is checked with every argument its type allows, including the invalid pointers its documentation rules out. Another 14,489 functions were skipped, each with a reason.
 
-Kani generated 26,726 proof harnesses and reported success for 15,535 of them. Of those successes, 5,389 had no checks to run. This happens when the code a harness reaches contains no operation that a check applies to: a function that only compares two integers, for example, cannot panic, overflow, or access invalid memory. With no checks to fail, Kani reports success, and the harness's [verification summary](https://model-checking.github.io/kani/verification-results.html#verification-summary) shows `0 of 0 failed`. Such a success says only that none of the enabled checks applied. It does not rule out undefined behavior that only the opt-in checks detect, such as invalid values or reads of uninitialized memory. That leaves 10,146 successes that checked at least one property.
-
-The failures took more work to understand, and many of them do not point to bugs. About half of the 10,114 failed harnesses, 5,078, reached an operation Kani cannot model yet, mostly in `core::arch`. Many others came from `unsafe` functions. AutoHarness generates arguments from their types, so a pointer argument can be null or point out of bounds. Many `unsafe` functions accept only valid pointers, and say so only in their documentation. A [function contract](#autoharness-preconditions) writes that requirement down in a form Kani can use. Another 14,489 functions never reached verification: AutoHarness could not generate a suitable harness for them, so it skipped them and [reported a reason for each one](#skipped-not-tried).
-
-The two-minute video below follows `first_char` through Kani: how AutoHarness writes a harness for it, and how the model checker finds the input `"é"` that breaks it.
-
-<figure style="margin: 0 0 15px;">
-  <video controls preload="metadata" playsinline style="width: 100%; height: auto;"
-         poster="{{ '/assets/videos/autoharness-overview-poster.jpg' | relative_url }}">
-    <source src="{{ '/assets/videos/autoharness-overview.mp4' | relative_url }}" type="video/mp4">
-    Your browser cannot play this video. <a href="{{ '/assets/videos/autoharness-overview.mp4' | relative_url }}">Download it</a> instead.
-  </video>
-</figure>
-
-To understand these outcomes, we'll first look at how AutoHarness generates proof harnesses and uses contracts, then return to the standard library results.
+This post explains how to read those results. We start with what Kani checks and how AutoHarness writes a harness, then look at the standard library results, explain what each kind of result means, and finish with a small crate you can try yourself.
 
 ## Proofs without writing proofs
 
-[Kani](https://model-checking.github.io/kani/) is a model checker for Rust. To understand how it works, think of how a unit test runs a function on inputs you choose. In contrast, Kani analyzes a function using all possible inputs (based on the input types) and reports whether its checks hold or whether it found an input that breaks one. Those checks include panics, arithmetic overflow, out-of-bounds accesses, and many kinds of undefined behavior in `unsafe` code.[^supported-checks]
+[Kani](https://model-checking.github.io/kani/) is a model checker for Rust. To understand how it works, think of how a unit test runs a function on inputs you choose. In contrast, Kani analyzes a function using all possible inputs (based on the input types) and reports whether its checks hold or whether it found an input that breaks one. By default, Kani checks for panics (including failed `assert!`s and `unwrap()` on `None`), arithmetic overflow, out-of-bounds accesses, and invalid memory accesses such as dereferencing a null or dangling pointer. Checks for some other kinds of undefined behavior, such as producing invalid values or reading uninitialized memory, are opt-in.[^supported-checks] A success means that none of the enabled checks can fail.
 
 To verify a function, Kani normally needs a *proof harness*, a small function annotated with `#[kani::proof]` that creates arbitrary inputs and calls the code under verification:
 
@@ -57,11 +43,26 @@ fn check_estimate_size() {
 
 Here, `kani::any()` represents every possible `u32` value, from zero to `u32::MAX`. Kani therefore considers inputs large enough to make `count * 4` overflow. The [nondeterministic variables tutorial](https://model-checking.github.io/kani/tutorial-nondeterministic-variables.html#nondeterministic-variables) explains this further.
 
-Many harnesses follow this pattern. AutoHarness generates them automatically for functions whose arguments it knows how to construct, then runs verification without changing the source code. Harness generation is deterministic and does not use an LLM.
+Many harnesses follow this pattern: create an arbitrary value for each argument, then call the function. AutoHarness writes them for you. Take a crate that contains only `estimate_size`, with no harness, and run:
 
+```text
+$ cargo kani autoharness -Z autoharness
+
+Failed Checks: attempt to multiply with overflow
+ File: "src/lib.rs", line 3, in estimate_size
+
+VERIFICATION:- FAILED
+
+No proof harnesses (functions with #[kani::proof]) were found to verify.
+
+Autoharness Summary:
+| Crate    | Selected Function | Kind of Automatic Harness | Verification Result |
+| my_crate | estimate_size     | #[kani::proof]            | Failure             |
+
+Complete - 0 successfully verified functions, 1 failures, 1 total.
 ```
-cargo kani autoharness -Z autoharness
-```
+
+Kani found no handwritten harness, so AutoHarness selected `estimate_size` and generated one equivalent to `check_estimate_size` above: one `kani::any()` value for `count`, then a call to `estimate_size`. Kani ran that harness and found that `count * 4` overflows for large values of `count`. The generated harness exists only inside Kani; your source code is not changed. Harness generation is deterministic and does not use an LLM.
 
 <a id="autoharness-preconditions"></a>
 
@@ -70,6 +71,16 @@ An input can have the right Rust type and still violate a function's requirement
 When AutoHarness cannot generate a suitable harness for a function, for example because it does not know how to construct one of the arguments, it skips the function and reports the reason. A skipped function is not verified. Some skips only need an option. For the [`first_char` function from the introduction](#first-char-example), AutoHarness needs `--bounded-arguments` to generate strings up to a length bound. The [skip table](#skipped-not-tried) shows other reasons and how to address them.
 
 AutoHarness is still experimental, so it requires `-Z autoharness`. The [AutoHarness chapter of the Kani Book](https://model-checking.github.io/kani/reference/experimental/autoharness.html) covers the available options.
+
+The two-minute video below recaps these steps for `first_char`: AutoHarness generates the harness, Kani's model checker finds the input `"é"` that breaks it, and the video ends with the standard library results we look at next.
+
+<figure style="margin: 0 0 15px;">
+  <video controls preload="metadata" playsinline style="width: 100%; height: auto;"
+         poster="{{ '/assets/videos/autoharness-overview-poster.jpg' | relative_url }}">
+    <source src="{{ '/assets/videos/autoharness-overview.mp4' | relative_url }}" type="video/mp4">
+    Your browser cannot play this video. <a href="{{ '/assets/videos/autoharness-overview.mp4' | relative_url }}">Download it</a> instead.
+  </video>
+</figure>
 
 ## Case study: the Rust standard library
 
@@ -97,7 +108,9 @@ Of the 41,741 functions, 526 are Kani's own internal functions or existing proof
 | Timed out | 974       | 3.6%  |
 | Error     | 103       | 0.4%  |
 
-The verified row includes the 5,389 harnesses that had no checks to run (20.2% of all harnesses). The other 10,146 (38.0%) verified at least one check.
+<a id="zero-checks"></a>
+
+The verified row needs one caveat: 5,389 of those harnesses (20.2% of all harnesses) had no checks to run. This happens when the code a harness reaches contains no operation that any of the checks described [above](#proofs-without-writing-proofs) applies to. A function that only compares two integers, for example, cannot panic, overflow, or access invalid memory. With nothing that can fail, Kani reports success, and the harness's [verification summary](https://model-checking.github.io/kani/verification-results.html#verification-summary) shows `0 of 0 failed`. Such a success is accurate, but it says little. In particular, it does not rule out undefined behavior that only the opt-in checks detect. The other 10,146 harnesses (38.0%) verified at least one check.
 
 Most of the harnesses that finished did so quickly: the median verification time was 0.06 seconds, and 90% finished in under 0.6 seconds. For most functions, verification time was not the obstacle. The harder questions are which inputs a harness covered and why a check failed.
 
@@ -111,7 +124,7 @@ The results also vary by function type. The project's analysis tool classifies f
 
 Our analysis script could not classify the remaining 4,843 harnesses, most likely because AutoHarness names a harness after the instantiation it verifies, such as `panicking::begin_panic::<i32>`, while the script looks up the generic definition. They still have verdicts and are counted in the outcome table above.[^unclassified]
 
-In this run, more than two thirds of the harnesses for safe functions and safe abstractions verified. More than four out of five harnesses for unsafe functions failed. That does not mean the underlying `unsafe` code is broken. Consider these three functions:
+In this run, more than two thirds of the harnesses for safe functions and safe abstractions verified. More than four out of five harnesses for unsafe functions failed. Neither number means the standard library is broken. About half of all failures, 5,078 of 10,114, are harnesses that reached an operation Kani cannot model yet, mostly in `core::arch` (see [case 4](#unsupported-operations) below). And for `unsafe` functions, a failure is the expected result when the function has no contract. Consider these three functions:
 
 | Function           | Verdict  | Failed checks |
 |--------------------|----------|--------------:|
@@ -143,7 +156,15 @@ A skipped function never reaches verification. A generated harness does, but tha
 
 ### Success: what is proved, and for which inputs
 
-A success means the function passed the checks for every input covered by the harness. To understand what that tells you, look at three things.
+A success means the function passed the checks for every input covered by the harness. Three terms help pin down what that tells you:
+
+- **Soundness.** A verifier is *sound* if a success really means that no covered input can make a checked property fail. Kani aims to be sound, under assumptions and with known caveats that the Kani Book lists on its [Soundness](https://model-checking.github.io/kani/soundness.html) page.
+- **Correctness.** A sound success does not mean the function is *correct*. The default checks catch failures such as panics and overflow, but they do not know what the function is supposed to return. [What is checked](#what-is-checked) below shows the difference.
+- **Vacuity.** A success is *vacuous* if no input reaches the code under verification, so nothing was actually checked. AutoHarness detects this case and reports it as a failure, as the [`Percent` example](#percent-example) shows. A related, weaker case is a success with nothing to check, which Kani shows as `0 of 0 failed`, as in [the standard library results](#zero-checks).
+
+With those terms in mind, look at three things: what is checked, which instantiation of a generic function was verified, and which inputs the harness covered.
+
+<a id="what-is-checked"></a>
 
 **What is checked.** By default, AutoHarness checks for problems such as panics, arithmetic overflow, and invalid memory accesses. A success under these checks is a real guarantee, but it answers a specific question: can this function fail at run time? Stronger questions need more from you:
 
@@ -370,7 +391,7 @@ With `cargo kani autoharness -Z autoharness --constructor-args`:
 
 <a id="percent-example"></a>
 
-**What if a filter rejects every input?** A filter that rejects everything can make a function unreachable during verification. That would not be a useful proof. AutoHarness checks for this case. Here, a typo in the constructor rejects every value:
+**What if a filter rejects every input?** A filter that rejects everything can make a function unreachable during verification. The result would be a *vacuous* proof: it succeeds only because nothing is checked. AutoHarness checks for this case. Here, a typo in the constructor rejects every value:
 
 ```rust
 pub struct Percent {
@@ -399,6 +420,8 @@ Vacuous harness: no generated input reaches `my_crate::Percent::complement`
 ```
 
 `Percent::new` still verifies because it has no check that can fail. The vacuity check on `Percent::complement` is what reveals the problem.
+
+<a id="unsupported-operations"></a>
 
 **4. Kani does not support this code yet.** Kani also reports a failure when a harness reaches an operation it cannot model. This accounted for 5,078 of the 10,114 failed harnesses in the standard library run, mostly in `core::arch`.
 
@@ -519,6 +542,20 @@ The first run gives us three results without writing any proof harnesses:
 - `Rgb::luminance` and the `Display` implementation verify for every possible color.
 - `Rgb::mix` fails with an overflow, because nothing stops a caller from passing a `weight` above 100, and then `100 - w` goes below zero.
 - `Rgb::from_short_hex` is skipped, because it takes a `&str`.
+
+For `Rgb::mix`, the harness AutoHarness generated is equivalent to this handwritten one:
+
+```rust
+#[kani::proof]
+fn check_mix() {
+    let color: Rgb = kani::any();
+    let other: Rgb = kani::any();
+    let weight: u8 = kani::any();
+    color.mix(&other, weight);
+}
+```
+
+`Rgb` has no `kani::Arbitrary` implementation, so AutoHarness builds each `Rgb` field by field, with any `u8` for `r`, `g` and `b`. A handwritten version would need `#[derive(kani::Arbitrary)]` on `Rgb`. Because `weight` can be any `u8`, Kani reaches the overflow for every weight above 100.
 
 ### Step 2: state the precondition
 
