@@ -109,6 +109,49 @@ else
 fi
 checked=$((checked + 1))
 
+# --- Stubbing -------------------------------------------------------------
+echo "[stubbing] a stub replaces a call Kani cannot model"
+out=$(run_example stubbing -Z stubbing)
+assert_contains "stub is applied and printed" "$out" "Stub: current_pid -> any_pid"
+assert_contains "unstubbed harness reaches getpid" "$out" 'function `getpid` is not currently supported'
+assert_contains "one proof, one failure" "$out" "Complete - 1 successfully verified harnesses, 1 failures, 2 total."
+checked=$((checked + 1))
+
+# --- Uninitialized Memory Checks ------------------------------------------
+# The page's claim: the default run verifies, -Z uninit-checks reports the read.
+echo "[uninit-checks] uninitialized read is only reported with -Z uninit-checks"
+out=$(run_example uninit-checks)
+assert_contains "default run verifies" "$out" "VERIFICATION:- SUCCESSFUL"
+out=$(run_example uninit-checks -Z uninit-checks)
+assert_contains "uninitialized read reported" "$out" 'Reading from an uninitialized pointer of type `u8`'
+assert_contains "verification fails" "$out" "VERIFICATION:- FAILED"
+checked=$((checked + 1))
+
+# --- Valid Value Checks ---------------------------------------------------
+echo "[valid-value-checks] invalid bool is only reported with -Z valid-value-checks"
+out=$(run_example valid-value-checks)
+assert_contains "default run has nothing to check" "$out" "0 of 0 failed"
+out=$(run_example valid-value-checks -Z valid-value-checks)
+assert_contains "invalid bool reported" "$out" 'Invalid value of type `bool`'
+assert_contains "verification fails" "$out" "VERIFICATION:- FAILED"
+checked=$((checked + 1))
+
+# --- Verification Engines -------------------------------------------------
+echo "[verification-engines] the same property with two SAT solvers"
+out=$(run_example verification-engines)
+assert_contains "MiniSAT used" "$out" "Solving with MiniSAT"
+assert_contains "CaDiCaL used" "$out" "Solving with CaDiCaL"
+assert_contains "both harnesses verify" "$out" "Complete - 2 successfully verified harnesses, 0 failures, 2 total."
+checked=$((checked + 1))
+
+# --- Soundness and TCB ----------------------------------------------------
+# The page's claim: Kani reports a failure for code it cannot model, not a proof.
+echo "[soundness] unsupported inline assembly fails instead of verifying"
+out=$(run_example soundness)
+assert_contains "inline assembly reported as unsupported" "$out" "InlineAsm is not currently supported by Kani"
+assert_contains "verification fails" "$out" "VERIFICATION:- FAILED"
+checked=$((checked + 1))
+
 echo
 echo "-----------------------------------------------"
 if [ "$failures" -eq 0 ]; then
