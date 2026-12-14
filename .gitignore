@@ -4,3 +4,7 @@ _site
 .jekyll-metadata
 vendor
 .DS_Store
+
+# Cargo/Kani build output from the project-page examples
+examples/*/target
+examples/*/Cargo.lock
